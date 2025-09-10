@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vocal Remover – MP3 (No Backend Needed)</title>
+  <style>
+    :root{--bg:#0b0f14;--fg:#e6edf3;--muted:#9fb0c0;--card:#121821;}
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    header{padding:24px 16px;text-align:center}
+    h1{margin:0 0 8px;font-size:28px}
+    p.sub{margin:0;color:var(--muted)}
+    main{max-width:900px;margin:0 auto;padding:16px;display:grid;gap:16px}
+    .card{background:var(--card);border:1px solid #1f2937;border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    label.btn{display:inline-block;padding:10px 14px;border-radius:12px;background:#1e293b;color:var(--fg);cursor:pointer;border:1px solid #2b3a4f}
+    input[type=file]{display:none}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    button{padding:10px 14px;border:1px solid #2b3a4f;background:#0f172a;color:var(--fg);border-radius:12px;cursor:pointer}
+    button.primary{background:#0b3b7a;border-color:#1d4ed8}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    select, input[type=checkbox]{background:#0f172a;color:var(--fg);border:1px solid #2b3a4f;border-radius:10px;padding:8px}
+    progress{width:100%;height:12px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    audio{width:100%}
+    footer{padding:24px;text-align:center;color:var(--muted)}
+    @media (max-width:800px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Vocal Remover (Center‑Cancel L − R)</h1>
+    <p class="sub">Runs 100% in your browser. Upload any audio file, process, and download as MP3. No server required.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="controls" style="justify-content:space-between">
+        <div>
+          <label class="btn" for="file">Choose audio…</label>
+          <input id="file" type="file" accept="audio/*" />
+          <span id="filename" style="opacity:.8;margin-left:8px">No file selected</span>
+        </div>
+        <div class="controls">
+          <label>
+            Mode
+            <select id="mode">
+              <option value="stereo">Stereo (L−R / R−L)</option>
+              <option value="mono">Mono (both = ½·(L−R))</option>
+            </select>
+          </label>
+          <label><input id="bassProtect" type="checkbox" checked /> Bass protect</label>
+          <label><input id="normalize" type="checkbox" checked /> Normalize</label>
+          <button id="process" class="primary" disabled>Process</button>
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <progress id="prog" max="1" value="0"></progress>
+        <div id="status" class="sub" style="margin-top:6px">Waiting for file…</div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h3>Original</h3>
+        <audio id="playerIn" controls></audio>
+      </div>
+      <div class="card">
+        <h3>Processed</h3>
+        <audio id="playerOut" controls></audio>
+        <div class="controls" style="margin-top:10px">
+          <button id="download" disabled>Download MP3</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>How it works</h3>
+      <p>
+        Most vocals are mixed <em>center</em> (same in L &amp; R). Subtracting channels (<code>L − R</code>) reduces center content.
+        <strong>Bass Protect</strong> blends a low‑passed mid channel back in to preserve kick/bass.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    Tip: For best compatibility, use a Chromium-based browser. Everything stays on your device.
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/lamejs/lame.min.js"></script>
+  <script>
+  (function(){
+    const fileInput = document.getElementById('file');
+    const fileName = document.getElementById('filename');
+    const modeSel = document.getElementById('mode');
+    const bassProtect = document.getElementById('bassProtect');
+    const normalize = document.getElementById('normalize');
+    const processBtn = document.getElementById('process');
+    const prog = document.getElementById('prog');
+    const statusEl = document.getElementById('status');
+    const playerIn = document.getElementById('playerIn');
+    const playerOut = document.getElementById('playerOut');
+    const dlBtn = document.getElementById('download');
+
+    let audioData = null;
+    let outBlob = null;
+
+    function setStatus(msg){ statusEl.textContent = msg; }
+
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      fileName.textContent = f.name;
+      audioData = await f.arrayBuffer();
+      playerIn.src = URL.createObjectURL(new Blob([audioData]));
+      setStatus('File loaded. Click Process.');
+      processBtn.disabled = false;
+    });
+
+    processBtn.addEventListener('click', async () => {
+      if (!audioData) return;
+      processBtn.disabled = true; dlBtn.disabled = true; playerOut.removeAttribute('src');
+      prog.value = 0; setStatus('Decoding…');
+      try{
+        const liveCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const audioBuf = await liveCtx.decodeAudioData(audioData.slice(0));
+        liveCtx.close();
+
+        const frames = audioBuf.length;
+        const rate = audioBuf.sampleRate;
+        const L = new Float32Array(frames);
+        const R = new Float32Array(frames);
+        if (audioBuf.numberOfChannels === 1){
+          const m = audioBuf.getChannelData(0);
+          L.set(m); R.set(m);
+        } else {
+          L.set(audioBuf.getChannelData(0));
+          R.set(audioBuf.getChannelData(1));
+        }
+
+        const stereo = (modeSel.value === 'stereo');
+        const outL = new Float32Array(frames);
+        const outR = new Float32Array(frames);
+
+        // Simple 2nd-order low-pass around 200 Hz for bass protect
+        const useBass = bassProtect.checked;
+        const fc = 200;
+        const w0 = 2*Math.PI*fc/rate;
+        const cos = Math.cos(w0), sin = Math.sin(w0);
+        const Q = Math.SQRT1_2;
+        const alpha = sin/(2*Q);
+        const b0 = (1 - cos)/2;
+        const b1 =  1 - cos;
+        const b2 = (1 - cos)/2;
+        const a0 =  1 + alpha;
+        const a1 = -2*cos;
+        const a2 =  1 - alpha;
+        const B0=b0/a0, B1=b1/a0, B2=b2/a0, A1=a1/a0, A2=a2/a0;
+        let mid_z1=0, mid_z2=0, mid_x1=0, mid_x2=0;
+        const pre = 0.5;
+
+        for (let i=0;i<frames;i++){
+          const l=L[i], r=R[i];
+          let oL, oR;
+          if (stereo){ oL = (l - r)*pre; oR = (r - l)*pre; }
+          else { const m = 0.5*(l - r)*pre; oL = m; oR = m; }
+
+          if (useBass){
+            const midIn = 0.5*(l + r);
+            const y = B0*midIn + B1*mid_x1 + B2*mid_x2 - A1*mid_z1 - A2*mid_z2;
+            mid_x2 = mid_x1; mid_x1 = midIn; mid_z2 = mid_z1; mid_z1 = y;
+            const blend = 0.25;
+            oL += blend*y; oR += blend*y;
+          }
+          outL[i]=oL; outR[i]=oR;
+          if ((i & 0xFFFF) === 0) prog.value = i/frames;
+        }
+        prog.value = 1; setStatus('Normalizing…');
+
+        if (normalize.checked){
+          let peak = 0;
+          for (let i=0;i<frames;i++){
+            const a = Math.abs(outL[i]); if (a>peak) peak=a;
+            const b = Math.abs(outR[i]); if (b>peak) peak=b;
+          }
+          const gain = peak>0 ? 0.98/peak : 1;
+          if (gain<1){ for (let i=0;i<frames;i++){ outL[i]*=gain; outR[i]*=gain; } }
+        }
+
+        setStatus('Encoding MP3…');
+        outBlob = encodeMp3Stereo(outL, outR, rate);
+        const url = URL.createObjectURL(outBlob);
+        playerOut.src = url;
+        dlBtn.disabled = false; processBtn.disabled = false; setStatus('Done. Play or download the result.');
+      }catch(err){
+        console.error(err);
+        setStatus('Error: '+err.message);
+        processBtn.disabled = false;
+      }
+    });
+
+    dlBtn.addEventListener('click', ()=>{
+      if (!outBlob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(outBlob);
+      a.download = 'instrumental.mp3';
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+
+    function encodeMp3Stereo(left, right, sampleRate){
+      var mp3enc = new lamejs.Mp3Encoder(2, sampleRate, 128);
+      var mp3Data = [];
+      var blockSize = 1152;
+      var len = left.length;
+      for (var i = 0; i < len; i += blockSize){
+        var size = Math.min(blockSize, len - i);
+        var leftBuf = new Int16Array(blockSize);
+        var rightBuf = new Int16Array(blockSize);
+        for (var j = 0; j < size; j++){
+          leftBuf[j]  = Math.max(-32768, Math.min(32767, left[i+j]  * 32767));
+          rightBuf[j] = Math.max(-32768, Math.min(32767, right[i+j] * 32767));
+        }
+        var mp3buf = mp3enc.encodeBuffer(leftBuf, rightBuf);
+        if (mp3buf.length > 0) mp3Data.push(mp3buf);
+      }
+      var end = mp3enc.flush();
+      if (end.length > 0) mp3Data.push(end);
+      return new Blob(mp3Data, {type:'audio/mpeg'});
+    }
+  })();
+  </script>
+</body>
+</html>
